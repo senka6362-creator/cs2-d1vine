@@ -435,8 +435,10 @@
   <div class="tbtn" id="tab">TAB</div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js";
+import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkeleton } from "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/utils/SkeletonUtils.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, update as dbUpdate, onValue, onChildAdded, push, query, limitToLast, remove, onDisconnect, runTransaction, get, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 import { getAuth, setPersistence, browserSessionPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -1163,7 +1165,60 @@ function los(ax, ay, az, bx, by, bz) {
   return lr.intersectObjects(walls, false).length === 0;
 }
 
-function makeAvatar(id, color, isBot) {
+// GLB assets are loaded lazily from the repository. Procedural meshes remain as
+// invisible hit volumes/fallbacks so existing hit detection and gameplay stay intact.
+const MODEL_BASE = new URL('./assets/models/', document.baseURI).href;
+const gltfLoader = new GLTFLoader();
+const glbCache = new Map();
+const characterMixerSet = new Set();
+function loadGameGLB(file) {
+  if (!glbCache.has(file)) {
+    glbCache.set(file, new Promise((resolve, reject) => {
+      gltfLoader.load(MODEL_BASE + encodeURIComponent(file).replace(/%2F/g, '/'), resolve, undefined, reject);
+    }));
+  }
+  return glbCache.get(file);
+}
+function prepareModelVisual(root, targetHeight) {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const height = Math.max(size.y, 0.001);
+  root.scale.multiplyScalar(targetHeight / height);
+  root.updateMatrixWorld(true);
+  const fitted = new THREE.Box3().setFromObject(root);
+  const center = fitted.getCenter(new THREE.Vector3());
+  root.position.x -= center.x;
+  root.position.z -= center.z;
+  root.position.y -= fitted.min.y;
+  root.traverse(o => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  return root;
+}
+function attachCharacterGLB(avatar, team) {
+  const file = String(team || '').toUpperCase() === 'T' ? 'cs2_terrorist.glb' : 'sas__cs2_agent_model_blue.glb';
+  loadGameGLB(file).then(gltf => {
+    if (!avatar.parent || avatar.userData.modelVisual) return;
+    const visual = prepareModelVisual(cloneSkeleton(gltf.scene), 1.82);
+    visual.name = 'glbCharacterVisual';
+    avatar.add(visual);
+    avatar.userData.modelVisual = visual;
+    // The original articulated primitives remain as transparent hit volumes.
+    avatar.traverse(o => {
+      if (!o.isMesh || visual === o || visual.getObjectById(o.id)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach(m => { if (m) { m.transparent = true; m.opacity = 0; m.depthWrite = false; } });
+    });
+    if (gltf.animations && gltf.animations.length && file === 'cs2_terrorist.glb') {
+      const mixer = new THREE.AnimationMixer(visual);
+      mixer.clipAction(gltf.animations[0]).play();
+      avatar.userData.modelMixer = mixer;
+    }
+  }).catch(err => console.warn('[models] character load failed:', file, err));
+}
+
+function makeAvatar(id, color, isBot, team = 'CT') {
   const g = new THREE.Group();
   g.userData.id = id;
   g.rotation.order = 'YXZ';
@@ -1203,10 +1258,12 @@ function makeAvatar(id, color, isBot) {
 
   Object.assign(g.userData, { armL, armR, legL, legR, phase: 0, dieT: 0 });
   g.scale.setScalar(.96);
+  attachCharacterGLB(g, team);
   return g;
 }
 function poseAvatar(g, dt, moving, air, dead = false) {
   const u = g.userData;
+  if (u.modelMixer) u.modelMixer.update(dt);
   if (dead) {
     if(!u.ragdoll){u.ragdoll={roll:(Math.random()-.5)*1.2,twist:(Math.random()-.5)*.8,armL:-1.8+Math.random()*.8,armR:-1.8+Math.random()*.8,legL:-.8+Math.random()*.7,legR:-.8+Math.random()*.7};}
     u.dieT = Math.min(1, (u.dieT || 0) + dt * 1.65);
@@ -1561,7 +1618,7 @@ function beginDeathSequence(info={}){
   markMini('X',px,pz,myTeam);
   if(localCorpse){scene.remove(localCorpse);localCorpse=null;}removePhysicsRagdoll(localRagdoll);localRagdoll=null;
   removePhysicsRagdoll(localRagdoll);localRagdoll=null;
-  localCorpse=makeAvatar('local_corpse',myColor,true);localCorpse.position.set(px,py,pz);localCorpse.rotation.y=yaw;scene.add(localCorpse);
+  localCorpse=makeAvatar('local_corpse',myColor,true,myTeam);localCorpse.position.set(px,py,pz);localCorpse.rotation.y=yaw;scene.add(localCorpse);
   localRagdoll=makePhysicsRagdoll(localCorpse,info);
   const head=!!info.head,fadeAt=head?2:5;
   const killerName=info.killerName||'Неизвестный противник';
@@ -2167,7 +2224,7 @@ function onTargetHit(m) {
 }
 
 function makeRemote(id, d) {
-  const g = makeAvatar(id, d.color || '#ffffff', !!d.bot && !d.ai);
+  const g = makeAvatar(id, d.color || '#ffffff', !!d.bot && !d.ai, d.team || 'CT');
   scene.add(g);
   remotes[id] = { g, tp: new THREE.Vector3(), yaw: 0, moving: false, air: false, dead: false, wasDead: false, corpsePos: null, ragdoll:null, deathInfo:null };
   return remotes[id];
