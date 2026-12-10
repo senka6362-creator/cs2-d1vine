@@ -1,0 +1,103 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "nicks": {
+      "$nick": {
+        ".read": "auth != null",
+        ".write": "auth != null && newData.val() === auth.uid"
+      }
+    },
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "admins": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "lobbies": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        "events": {
+          ".indexOn": [
+            "t"
+          ]
+        },
+        "shots": {
+          ".indexOn": [
+            "t"
+          ]
+        }
+      }
+    },
+    "rooms": {
+      "$room": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        "players": {
+          ".indexOn": [
+            "team",
+            "hp"
+          ]
+        },
+        "feed": {
+          ".indexOn": [
+            "t"
+          ]
+        }
+      }
+    },
+    "friends": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "requests": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "blocks": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "queue": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "sessions": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "matchlog": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "rankBan": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "restrictions": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "reportCool": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "reportTarget": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    }
+  }
+}
